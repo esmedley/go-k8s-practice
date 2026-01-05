@@ -1,18 +1,18 @@
-package queue
+package internal
 
 import (
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
-	job "github.com/esmedley/go-k8s-practice/internal/jobs"
 	"github.com/google/uuid"
 )
 
 type FileSystemJobStore struct {
 	database *json.Encoder
-	jobBoard job.JobBoard
+	jobBoard JobBoard
 }
 
 func NewFileSystemJobStore(file *os.File) (*FileSystemJobStore, error) {
@@ -22,7 +22,7 @@ func NewFileSystemJobStore(file *os.File) (*FileSystemJobStore, error) {
 		return nil, fmt.Errorf("Problem initializing player database file, %v", err)
 	}
 
-	board, err := job.NewJobBoard(file)
+	board, err := NewJobBoard(file)
 
 	if err != nil {
 		return nil, fmt.Errorf("Problem loading job store from file %s, %v", file.Name(), err)
@@ -51,7 +51,7 @@ func initializeJobDBFile(file *os.File) error {
 	return nil
 }
 
-func (f *FileSystemJobStore) GetJobs() job.JobBoard {
+func (f *FileSystemJobStore) GetJobs() JobBoard {
 	return f.jobBoard
 }
 
@@ -59,19 +59,35 @@ func (f *FileSystemJobStore) GetJobStatus(id uuid.UUID) string { // TODO - renam
 	job := f.jobBoard.Find(id)
 
 	if job != nil {
-		return job.Message
+		return job.Status
 	}
 
 	return ""
 }
 
+func (f *FileSystemJobStore) GetNextJob() Job {
+	job := f.jobBoard.FindNext()
+}
+
 func (f *FileSystemJobStore) QueueJob(message string) uuid.UUID {
 	newUUID := uuid.New()
-	newJob := job.Job{Id: newUUID, Message: message}
+	newJob := Job{Id: newUUID, Message: message, DatePosted: time.Now().Format("2006-01-02 15:04:05"), Status: "queued"}
 
 	f.jobBoard = append(f.jobBoard, newJob)
 
 	f.database.Encode(f.jobBoard)
 
 	return newUUID
+}
+
+func (f *FileSystemJobStore) CompleteJob(id uuid.UUID) {
+	job := f.jobBoard.Find(id)
+
+	if job != nil {
+		job.Status = "completed"
+	} else {
+		fmt.Errorf("Problem completing job, %s", id)
+	}
+
+	f.database.Encode(f.jobBoard)
 }

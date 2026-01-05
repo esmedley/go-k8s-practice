@@ -1,12 +1,11 @@
-package queue
+package internal
 
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"testing"
+	"time"
 
-	job "github.com/esmedley/go-k8s-practice/internal/jobs"
 	"github.com/google/uuid"
 )
 
@@ -33,10 +32,14 @@ func TestJobQueueStore(t *testing.T) {
 	uuid2 := uuid.New()
 	message1 := "Test message in database 1"
 	message2 := "Test message in database 2"
+	datePosted := time.Now().Format("2006-01-02 15:04:05")
+	status := "queued"
+
 	tmpFileString := fmt.Sprintf(`[
-			{"Id": "%s", "Message": "%s"},
-			{"Id": "%s", "Message": "%s"}
-		]`, uuid1, message1, uuid2, message2)
+			{"Id": "%s", "Message": "%s", "DatePosted": "%s", "Status": "%s"},
+			{"Id": "%s", "Message": "%s", "DatePosted": "%s", "Status": "%s"}
+		]`, uuid1, message1, datePosted, status, uuid2, message2, datePosted, status)
+
 	t.Run("Job board", func(t *testing.T) {
 		database, cleanDatabase := createTempFile(t, tmpFileString)
 		defer cleanDatabase()
@@ -47,9 +50,9 @@ func TestJobQueueStore(t *testing.T) {
 
 		got := store.GetJobs()
 
-		want := []job.Job{
-			{Id: uuid1, Message: message1},
-			{Id: uuid2, Message: message2},
+		want := []Job{
+			{Id: uuid1, Message: message1, DatePosted: datePosted, Status: status},
+			{Id: uuid2, Message: message2, DatePosted: datePosted, Status: status},
 		}
 
 		assertJobBoard(t, got, want)
@@ -67,7 +70,7 @@ func TestJobQueueStore(t *testing.T) {
 		assertNoError(t, err)
 
 		got := store.GetJobStatus(uuid1)
-		assertJobStatusEquals(t, got, message1)
+		assertJobStatusEquals(t, got, "queued")
 	})
 
 	t.Run("Queue new job", func(t *testing.T) {
@@ -81,7 +84,7 @@ func TestJobQueueStore(t *testing.T) {
 		id := store.QueueJob(message1)
 
 		got := store.GetJobStatus(id)
-		assertJobStatusEquals(t, got, message1) // Test that the status is started or something and that message matches?
+		assertJobStatusEquals(t, got, "queued") // TODO - Test that the status is started or something and that message matches?
 	})
 
 	t.Run("Works with an empty file", func(t *testing.T) {
@@ -98,13 +101,6 @@ func assertNoError(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("Unexpected error, %v", err)
-	}
-}
-
-func assertJobBoard(t testing.TB, got, want []job.Job) { // TODO - import function from job
-	t.Helper()
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v want %v", got, want)
 	}
 }
 

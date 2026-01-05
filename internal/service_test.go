@@ -1,4 +1,4 @@
-package jobs
+package internal
 
 import (
 	"bytes"
@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -20,16 +20,36 @@ func TestPOSTSubmitJob(t *testing.T) {
 	server := NewJobServer(&store)
 
 	t.Run("add job to queue on POST", func(t *testing.T) {
-		message := "Test message for job"
+		messageBytes := bytes.NewReader([]byte("Test message for job"))
 
-		request, _ := http.NewRequest(http.MethodPost, "/jobs/", bytes.NewReader([]byte(message)))
+		request, _ := http.NewRequest(http.MethodPost, "/jobs/", messageBytes)
 		response := httptest.NewRecorder()
 
 		server.ServeHTTP(response, request)
 		id := response.Body.String()
 
 		assertStatus(t, response.Code, http.StatusAccepted)
-		AssertJobQueued(t, &store, message, id)
+		AssertJobQueued(t, &store, "queued", id)
+	})
+}
+
+func TestPOSTCompleteJob(t *testing.T) {
+	store := StubJobStore{
+		map[uuid.UUID]string{},
+		nil,
+	}
+	server := NewJobServer(&store)
+
+	t.Run("complete job in queue on POST", func(t *testing.T) {
+		uuid1 := uuid.New()
+		request, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("/jobs/complete/%s", uuid1), nil)
+		response := httptest.NewRecorder()
+
+		server.ServeHTTP(response, request)
+		id := response.Body.String()
+
+		assertStatus(t, response.Code, http.StatusAccepted)
+		AssertJobQueued(t, &store, "completed", id)
 	})
 }
 
@@ -85,13 +105,40 @@ func TestGETJobStatus(t *testing.T) {
 	})
 }
 
+func TestGETNextJob(t *testing.T) {
+	uuid1 := uuid.New()
+	uuid2 := uuid.New()
+	store := StubJobStore{
+		map[uuid.UUID]string{
+			uuid1: "completed",
+			uuid2: "queued",
+		},
+		nil,
+	}
+	server := NewJobServer(&store)
+
+	t.Run("return Job 1 status", func(t *testing.T) {
+		datePosted := time.Now().Format("2006-01-02 15:04:05")
+		// wantedJob := Job{uuid1, "Test message 1", datePosted, "running"}
+		wantedJobString := fmt.Sprintf(`{"Id": "%s", "Message": "Test message 1", "DatePosted": "%s", "Status": "running"}`, uuid1, datePosted)
+
+		request, _ := http.NewRequest(http.MethodGet, "/jobs/", nil)
+		response := httptest.NewRecorder()
+
+		server.ServeHTTP(response, request)
+
+		assertStatus(t, response.Code, http.StatusOK)
+		assertResponseBody(t, response.Body.String(), wantedJobString)
+	})
+}
+
 func TestJobBoard(t *testing.T) {
 	t.Run("Returns job board as JSON", func(t *testing.T) {
 		uuid1 := uuid.New()
 		uuid2 := uuid.New()
 		wantedJobBoard := []Job{
-			{uuid1, "Test message 1"},
-			{uuid2, "Test message 2"},
+			{uuid1, "Test message 1", time.Now().Format("2006-01-02 15:04:05"), "running"},
+			{uuid2, "Test message 2", time.Now().Format("2006-01-02 15:04:05"), "completed"},
 		}
 
 		store := StubJobStore{nil, wantedJobBoard}
@@ -128,13 +175,6 @@ func assertResponseBody(t testing.TB, got, want string) {
 	t.Helper()
 	if got != want {
 		t.Errorf("Did not receive correct response body, got %q want %q", got, want)
-	}
-}
-
-func assertJobBoard(t testing.TB, got, want []Job) {
-	t.Helper()
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v want %v", got, want)
 	}
 }
 
